@@ -1,0 +1,41 @@
+{
+  "rules": {
+    "hosts": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && newData.val() === 'CHANGE-THIS-PIN'"
+      }
+    },
+    "quiz": {
+      ".read": "auth != null && root.child('hosts').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()"
+    },
+    "game": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()"
+    },
+    "players": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()",
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.child('name').isString() && newData.child('name').val().length > 0 && newData.child('name').val().length <= 24"
+      }
+    },
+    "answers": {
+      ".read": "auth != null && root.child('hosts').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()",
+      "$key": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && !data.exists() && root.child('game/phase').val() === 'question' && root.child('game/key').val() === $key",
+          ".validate": "newData.child('choice').isNumber() && newData.child('choice').val() >= 0 && newData.child('choice').val() <= 3 && newData.child('at').val() === now && now <= root.child('game/startedAt').val() + root.child('game/durationMs').val() + 2000"
+        }
+      }
+    },
+    "scores": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()"
+    }
+  }
+}
