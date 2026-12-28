@@ -1,4 +1,5 @@
-import { esc, TS, LETTERS, POINTS, BONUS, DEFAULT_TITLE, standings, placeLabel, hex, plural } from './core.js';
+import { esc, TS, LETTERS, POINTS, DEFAULT_TITLE, standings, placeLabel, hex, plural } from './core.js';
+import { applyGame } from './theme.js';
 import { confetti } from './fx.js';
 
 const CHECK = c => `<svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5 9.5 18 20 6"/></svg>`;
@@ -17,7 +18,7 @@ export function start(api, root, ui = {}) {
   api.onError?.(e => fail(e, "Couldn't load the quiz data."));
   const slow = setTimeout(() => { if (players === null) fail({ code: 'timeout/database' }, 'The quiz is taking too long to connect.'); }, 15000);
   api.on('players', v => { if (failed) return; clearTimeout(slow); players = v || {}; render(); });
-  api.on('game', v => { game = v; watchAnswer(); timeUp = false; render(); });
+  api.on('game', v => { applyGame(v?.theme === 'light' ? 'light' : 'dark', ui.themeEl || document.body); game = v; watchAnswer(); timeUp = false; render(); });
   api.on('scores', v => { scores = v || {}; render(); });
   api.onConnection(ok => { online = ok; const b = $('#offline'); if (b) b.hidden = ok; });
   setInterval(tick, 200);
@@ -40,7 +41,7 @@ export function start(api, root, ui = {}) {
     if (players === null || failed) return;
     document.title = title();
     const phase = !me() ? 'join' : (game?.phase || 'lobby');
-    const s = [phase, title(), game?.key, game?.startedAt, inLead(), JSON.stringify(myAns), pending, flash, timeUp, phase === 'lobby' ? Object.keys(players).length + me()?.name : '',
+    const s = [phase, title(), game?.description, game?.key, game?.startedAt, inLead(), JSON.stringify(myAns), pending, flash, timeUp, phase === 'lobby' ? Object.keys(players).length + me()?.name : '',
       ['reveal', 'final', 'tie', 'done'].includes(phase) ? JSON.stringify(scores[uid]) + JSON.stringify(game.reveal) + JSON.stringify(game.tie) + (phase === 'final' ? JSON.stringify(scores) : '') : ''].join('|');
     if (s === sig) return; sig = s;
     const p = mine(), win = (phase === 'reveal' && inTb() && right()) || (phase === 'final' && p?.pos === 1);
@@ -55,7 +56,7 @@ export function start(api, root, ui = {}) {
   const logo = (h = 30) => `<img src="logo-white.png" alt="BongoHive" class="logo" style="height:${h}px">`;
   const screens = {
     join: () => `${logo()}<div style="margin-top:8vh;display:flex;flex-direction:column;gap:12px"><h1 class="p-h" style="${title().length > 18 ? 'font-size:34px' : ''}">Welcome to<br><span class="gold-t">${esc(title())}</span></h1>
-      <p style="margin:0;font-size:17px;color:var(--soft)">Questions about our year. Fastest right answers win.</p></div>
+      <p style="margin:0;font-size:17px;color:var(--soft)">${esc(String(game?.description || '').trim() || 'Fastest right answers win.')}</p></div>
       <form id="joinF" style="display:flex;flex-direction:column;gap:12px"><label for="pname" style="font-weight:500">Your name</label>
       <input id="pname" maxlength="24" autocomplete="given-name" value="${esc(saved)}" style="height:56px;font-size:20px" required>
       <span class="muted" style="font-size:13px">This is what shows on the big screen</span>
@@ -76,18 +77,18 @@ export function start(api, root, ui = {}) {
         <p style="margin:0;font-size:19px">${esc(opts[locked])}</p><p class="muted" style="margin:0">${myAns ? 'Wait for the timer to see if you got it.' : 'Sending…'}</p></div>${foot()}`;
       if (timeUp || api.now() >= endAt()) return `${qhead()}</div><div class="center"><div class="bighex" style="background:#2A2720">${CROSS}</div><h1 class="p-h" style="font-size:32px">Time's up</h1><p class="muted" style="margin:0">${esc(flash) || "You didn't answer this one. Get ready for the next."}</p></div>${foot()}`;
       return `${qhead()}<span class="timer" id="pt">–</span></div><div class="tbar" aria-hidden="true"><i id="pb"></i></div>
-        <h1 class="p-q">${esc(c.q)}</h1>
+        ${c.image ? `<img class="p-img" src="${esc(c.image)}" alt="">` : ''}<h1 class="p-q">${esc(c.q)}</h1>
         <div class="p-opts">${opts.map((o, j) => `<button type="button" class="p-opt" data-c="${j}">${hex(LETTERS[j])}<span>${esc(o)}</span></button>`).join('')}</div>${foot()}`;
     },
     reveal: () => {
-      const r = game.reveal || {}, ok = right(), fast = r.fastestUid === uid, p = mine(), many = (r.answers || []).length > 1;
-      if (!inTb()) return `${qhead()}</div><div class="center"><h1 class="p-h" style="font-size:30px">${r.fastestName ? esc(r.fastestName) + ' got it first' : 'Nobody got it'}</h1><p style="margin:0;font-size:18px">${many ? 'The answers were' : 'The answer was'} <b>${answerText()}</b></p></div><p class="wait">Watch the big screen…</p>`;
+      const r = game.reveal || {}, ok = right(), p = mine(), many = (r.answers || []).length > 1;
+      if (!inTb()) return `${qhead()}</div><div class="center"><h1 class="p-h" style="font-size:30px">${r.right ? plural(r.right, 'person') + ' got it right' : 'Nobody got it'}</h1><p style="margin:0;font-size:18px">${many ? 'The answers were' : 'The answer was'} <b>${answerText()}</b></p></div><p class="wait">Watch the big screen…</p>`;
       return `${qhead()}</div>
         <div class="center"><div class="bighex" style="${ok ? '' : 'background:#2A2720'}">${ok ? CHECK('#F2B705') : CROSS}</div>
         <h1 class="p-h">${ok ? 'Correct!' : myAns ? 'Not this time' : "Time's up"}</h1>
         <p style="margin:0;font-size:18px">${many ? 'The answers were' : 'The answer was'} <b>${answerText()}</b></p>
-        ${ok ? `<div class="badges"><span class="badge">+${POINTS}</span>${fast ? `<span class="badge" style="color:var(--ink)">${BOLT('#F2B705')}+${BONUS} fastest</span>` : ''}</div>` : ''}</div>
-        <div class="scorebox"><div><small>Your score</small><b>${p ? p.score : 0} pts</b></div><div class="rk"><small>This round</small><b>+${ok ? POINTS + (fast ? BONUS : 0) : 0}</b></div></div>
+        ${ok ? `<div class="badges"><span class="badge">+${POINTS}</span></div>` : ''}</div>
+        <div class="scorebox"><div><small>Your score</small><b>${p ? p.score : 0} pts</b></div><div class="rk"><small>This round</small><b>+${ok ? POINTS : 0}</b></div></div>
         <p class="wait">Waiting for the next question…</p>`;
     },
     done: () => { const p = mine(); return `${logo(28)}<div class="center"><div class="bighex g">${CHECK('#111')}</div><h1 class="p-h" style="font-size:34px">That's a wrap!</h1>
@@ -107,7 +108,7 @@ export function start(api, root, ui = {}) {
         <span class="muted">You finished</span>
         <div class="bighex ${p?.pos === 1 ? '' : 'g'}" style="width:150px;height:170px;${p?.pos === 1 ? 'color:var(--gold)' : ''}"><span style="font-family:Ubuntu,sans-serif;font-weight:700;font-size:${p?.tied ? 34 : 54}px;text-align:center;line-height:1">${esc(placeLabel(p))}</span></div>
         <span style="font-family:Ubuntu,sans-serif;font-weight:700;font-size:30px">${p ? p.score : 0} points</span>
-        <span style="color:${p?.pos === 1 ? '#3d2f00' : 'var(--soft)'}">${p ? `${p.correct} correct · fastest ${plural(p.fastest, 'time')}` : ''}</span></div>
+        <span style="color:${p?.pos === 1 ? '#3d2f00' : 'var(--soft)'}">${p ? plural(p.correct, 'right answer') : ''}</span></div>
         <div class="panel" style="padding:14px 18px;border-radius:18px;background:#111"><span class="muted" style="font-size:13px">Top 3</span>
         ${list.slice(0, 3).map(x => `<div class="rrow"><b style="color:${x.pos === 1 ? 'var(--gold)' : 'var(--mute)'};width:auto">${esc(placeLabel(x).replace('Tied ', '='))}</b><span style="color:var(--ink)">${esc(x.name)}${x.uid === uid ? ' (you)' : ''}</span><b style="color:var(--ink)">${x.score}</b></div>`).join('')}</div>
         <p class="wait" style="margin-top:auto">Thanks for playing the ${esc(title())}!</p>`;

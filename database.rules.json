@@ -1,41 +1,233 @@
 {
   "rules": {
-    "hosts": {
-      "$uid": {
-        ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid && newData.val() === 'CHANGE-THIS-PIN'"
+    "games": {
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/)",
+      "$gid": {
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/) && (!data.exists() || data.child('meta/ownerUid').val() === auth.uid) && (!newData.exists() || newData.child('meta/ownerUid').val() === auth.uid)"
       }
     },
-    "quiz": {
-      ".read": "auth != null && root.child('hosts').child(auth.uid).exists()",
-      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()"
-    },
-    "game": {
-      ".read": "auth != null",
-      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()"
-    },
-    "players": {
-      ".read": "auth != null",
-      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()",
-      "$uid": {
-        ".write": "auth != null && auth.uid === $uid",
-        ".validate": "newData.child('name').isString() && newData.child('name').val().length > 0 && newData.child('name').val().length <= 24"
+    "sessions": {
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/)",
+      "$sid": {
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/) && (!data.exists() || data.child('hostUid').val() === auth.uid) && (!newData.exists() || newData.child('hostUid').val() === auth.uid)"
       }
     },
-    "answers": {
-      ".read": "auth != null && root.child('hosts').child(auth.uid).exists()",
-      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()",
-      "$key": {
-        "$uid": {
-          ".read": "auth != null && auth.uid === $uid",
-          ".write": "auth != null && auth.uid === $uid && !data.exists() && root.child('game/phase').val() === 'question' && root.child('game/key').val() === $key",
-          ".validate": "newData.child('choice').isNumber() && newData.child('choice').val() >= 0 && newData.child('choice').val() <= 3 && newData.child('at').val() === now && now <= root.child('game/startedAt').val() + root.child('game/durationMs').val() + 2000"
+    "rooms": {
+      "$code": {
+        ".validate": "$code.matches(/^[0-9]{4}$/)",
+        ".read": "auth != null && data.child('meta/hostUid').val() === auth.uid",
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/) && (!data.exists() || data.child('meta/hostUid').val() === auth.uid || data.child('meta/createdAt').val() < now - 43200000)",
+        "meta": {
+          ".read": "auth != null"
+        },
+        "quiz": {
+          ".read": "auth != null && root.child('rooms').child($code).child('meta/hostUid').val() === auth.uid"
+        },
+        "game": {
+          ".read": "auth != null"
+        },
+        "players": {
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.child('name').isString() && newData.child('name').val().length > 0 && newData.child('name').val().length <= 24"
+          }
+        },
+        "answers": {
+          ".read": "auth != null && root.child('rooms').child($code).child('meta/hostUid').val() === auth.uid",
+          "$key": {
+            "$uid": {
+              ".read": "auth != null && auth.uid === $uid",
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && root.child('rooms').child($code).child('game/phase').val() === 'question' && root.child('rooms').child($code).child('game/key').val() === $key",
+              ".validate": "newData.child('choice').isNumber() && newData.child('choice').val() >= 0 && newData.child('choice').val() <= 3 && newData.child('at').val() === now && now <= root.child('rooms').child($code).child('game/startedAt').val() + root.child('rooms').child($code).child('game/durationMs').val() + 2000"
+            }
+          }
+        },
+        "resp": {
+          "$key": {
+            "$uid": {
+              ".read": "auth != null && auth.uid === $uid",
+              ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($code).child('game/phase').val() === 'round' && root.child('rooms').child($code).child('game/locked').val() !== true && root.child('rooms').child($code).child('game/key').val() === $key && root.child('rooms').child($code).child('players').child($uid).exists() && (root.child('rooms').child($code).child('game/durationMs').val() === 0 || now <= root.child('rooms').child($code).child('game/startedAt').val() + root.child('rooms').child($code).child('game/durationMs').val() + 2000)",
+              ".validate": "newData.child('at').val() === now",
+              "at": {
+                ".validate": true
+              },
+              "c": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5"
+              },
+              "v": {
+                ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 10"
+              },
+              "t": {
+                ".validate": "newData.isString() && newData.val().length <= 280"
+              },
+              "w": {
+                "$i": {
+                  ".validate": "$i.matches(/^[0-2]$/) && newData.isString() && newData.val().length <= 25"
+                }
+              },
+              "o": {
+                "$i": {
+                  ".validate": "$i.matches(/^[0-5]$/) && newData.isNumber() && newData.val() >= 0 && newData.val() <= 5"
+                }
+              },
+              "p": {
+                ".validate": "newData.isString() && root.child('rooms').child($code).child('players').child(newData.val()).exists()"
+              },
+              "s": {
+                "$i": {
+                  ".validate": "$i.matches(/^([0-9]|1[0-5])$/) && newData.isString() && newData.val().length > 0 && newData.val().length <= 24"
+                }
+              },
+              "lt": {
+                ".validate": "newData.isNumber()"
+              },
+              "ft": {
+                ".validate": "newData.isNumber()"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          }
+        },
+        "sub": {
+          "$rk": {
+            "$uid": {
+              ".read": "auth != null && auth.uid === $uid",
+              ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($code).child('game/rkey').val() === $rk && root.child('rooms').child($code).child('game/step').val() === 'collect' && root.child('rooms').child($code).child('players').child($uid).exists()",
+              ".validate": "newData.child('at').val() === now",
+              "at": {
+                ".validate": true
+              },
+              "t": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 160"
+              },
+              "s0": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 120"
+              },
+              "s1": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 120"
+              },
+              "s2": {
+                ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 120"
+              },
+              "lie": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 2"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          }
+        },
+        "notes": {
+          "$rk": {
+            "$to": {
+              ".read": "auth != null && auth.uid === $to",
+              "$from": {
+                ".write": "auth != null && auth.uid === $from && $from !== $to && root.child('rooms').child($code).child('game/rkey').val() === $rk && root.child('rooms').child($code).child('game/step').val() === 'write' && root.child('rooms').child($code).child('players').child($to).exists() && root.child('rooms').child($code).child('players').child($from).exists()",
+                ".validate": "newData.child('t').isString() && newData.child('t').val().length > 0 && newData.child('t').val().length <= 200 && newData.child('at').val() === now",
+                "t": {
+                  ".validate": true
+                },
+                "at": {
+                  ".validate": true
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            }
+          }
+        },
+        "secret": {
+          "$rk": {
+            "$uid": {
+              ".read": "auth != null && auth.uid === $uid"
+            }
+          }
+        },
+        "scores": {
+          ".read": "auth != null"
+        },
+        "pts": {
+          ".read": "auth != null"
         }
       }
     },
-    "scores": {
-      ".read": "auth != null",
-      ".write": "auth != null && root.child('hosts').child(auth.uid).exists()"
+    "quiz": {
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/)"
+    },
+    "managers": {
+      "$key": {
+        ".read": "auth != null && auth.token.email_verified == true && $key === auth.token.email.toLowerCase().replace('.', ',')"
+      }
+    },
+    "ideas": {
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/)",
+      "$id": {
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/) && ((!data.exists() && newData.child('by').val() === auth.uid && newData.child('status').val() === 'new') || (data.exists() && root.child('managers').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true) || (data.exists() && !newData.exists() && data.child('by').val() === auth.uid && data.child('status').val() === 'new'))",
+        ".validate": "newData.hasChildren(['name', 'desc', 'steps', 'by', 'byName', 'createdAt', 'status'])",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40"
+        },
+        "desc": {
+          ".validate": "newData.isString() && newData.val().length <= 90"
+        },
+        "steps": {
+          ".validate": "newData.isString() && newData.val().length <= 600"
+        },
+        "screen": {
+          ".validate": "newData.isString() && newData.val().length <= 80"
+        },
+        "phones": {
+          ".validate": "newData.isString() && newData.val().length <= 80"
+        },
+        "players": {
+          ".validate": "newData.isString() && newData.val().length <= 10"
+        },
+        "length": {
+          ".validate": "newData.isString() && newData.val().length <= 10"
+        },
+        "points": {
+          ".validate": "newData.isString() && newData.val().length <= 10"
+        },
+        "by": {
+          ".validate": "newData.isString()"
+        },
+        "byName": {
+          ".validate": "newData.isString() && newData.val().length <= 60"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "status": {
+          ".validate": "newData.isString() && newData.val().matches(/^(new|building|ready|parked)$/)"
+        },
+        "statusAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "builder": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "note": {
+          ".validate": "newData.isString() && newData.val().length <= 140"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "ideaVotes": {
+      ".read": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/)",
+      "$id": {
+        "$uid": {
+          ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/) && auth.uid === $uid && (root.child('ideas').child($id).exists() || !newData.exists())",
+          ".validate": "newData.val() === 1 || newData.val() === -1"
+        },
+        ".write": "auth != null && auth.token.email_verified == true && auth.token.email.matches(/.*@bongohive\\.co\\.zm$/) && (root.child('ideas').child($id).child('by').val() === auth.uid || root.child('managers').child(auth.token.email.toLowerCase().replace('.', ',')).val() === true) && !newData.exists()"
+      }
     }
   }
 }

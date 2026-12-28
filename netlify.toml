@@ -7,3 +7,10 @@
   for = "/*.js"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
+
+# The database rules live in the Firebase console, never on the website.
+[[redirects]]
+  from = "/firebase/*"
+  to = "/404"
+  status = 404
+  force = true

@@ -1,5 +1,6 @@
-import { esc, TS, LETTERS, POINTS, BONUS, MAX_Q, MAX_TB, LEAD_MS, DRUM_MS, DEMO_PIN, DEFAULT_TITLE, plural, standings, placeLabel, ordinal, cleanQ, problems, isRight, hex, initials } from './core.js';
+import { esc, TS, LETTERS, POINTS, MAX_Q, MAX_TB, LEAD_MS, DRUM_MS, DEFAULT_TITLE, plural, standings, placeLabel, ordinal, cleanQ, problems, isRight, hex, initials, shrinkImage } from './core.js';
 import { confetti, drumroll } from './fx.js';
+import { applyGame, setScreenPref, themeBtn, svg } from './theme.js';
 
 const SAMPLE = `Q: Sample — Which department ran the most events in 2026?
 A: Entrepreneurship
@@ -12,7 +13,7 @@ A: 10
 *B: 15
 C: 20
 
-Q: Sample — True or false: the fastest correct answer earns 10 bonus points.
+Q: Sample — True or false: every right answer earns 20 points.
 *A: True
 B: False`;
 const SAMPLE_TB = `Q: Tiebreaker sample — What year was BongoHive founded?
@@ -44,7 +45,8 @@ export function parseText(txt) {
 }
 export const toText = qs => qs.map(x => ['Q: ' + x.q, ...x.options.map((o, j) => `${x.answers.includes(j) ? '*' : ''}${LETTERS[j]}: ${o}`)].join('\n')).join('\n\n');
 
-export function start(api, root) {
+export function start(api, root, opts = {}) {
+  const mode = opts.mode === 'edit' ? 'edit' : 'run';
   let game = null, players = {}, scores = {}, quiz = {}, answered = 0;
   let answeredSet = new Set(), pushedTitle = null;
   // Your drum roll clip, downloaded and decoded as soon as the host screen opens, so it plays instantly on the click.
@@ -59,12 +61,12 @@ export function start(api, root) {
         .catch(e => { console.warn('Drum roll clip could not load:', e); window.__drum = 'failed'; });
     }
   } catch {}
-  let tab = 'run', draft = null, saveTimer = null, saveState = '', revealing = false, lastKey = null, unAns = null, ansKey = null, armed = null;
-  let renderedFor = '', lastChips = '', confettiFor = '', drumTimer = null;
+  let tab = mode, draft = null, saveTimer = null, saveState = '', revealing = false, lastKey = null, unAns = null, ansKey = null, armed = null;
+  let renderedFor = '', lastChips = '', confettiFor = '', drumTimer = null, shownTheme = null;
   const qrNode = document.createElement('div'); qrNode.className = 'qr';
   let qrFor = '';
   const $ = s => root.querySelector(s);
-  const playerUrl = () => { const u = new URL(location.href); u.hash = ''; return u.href.replace(/index\.html$/, ''); };
+  const playerUrl = () => { if (opts.joinUrl) return opts.joinUrl; const u = new URL(location.href); u.hash = ''; return u.href.replace(/index\.html$/, ''); };
   const listOf = k => (quiz[k] ? (Array.isArray(quiz[k]) ? quiz[k] : Object.values(quiz[k])) : []).map(cleanQ);
   const mainQs = () => listOf('questions');
   const tbQs = () => listOf('tiebreakers');
@@ -76,31 +78,29 @@ export function start(api, root) {
   const inLead = () => game?.phase === 'question' && api.now() < openAt();
   const participants = () => (game?.kind === 'tb' && game.tb ? Object.keys(game.tb) : Object.keys(players));
 
-  /* ---------- PIN gate ---------- */
-  const demoBanner = () => api.demo ? `<div class="banner">Demo mode — this only works in tabs on this computer. Host PIN for the demo: ${DEMO_PIN}</div>` : '';
-  (async () => {
-    if (await api.isHost()) return boot();
-    root.innerHTML = `${demoBanner()}<form class="gate" id="gate"><img src="logo-white.png" alt="BongoHive" class="logo"><h1>Host your quiz</h1>
-      <label for="pin">Host PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off" required>
-      <button class="gold" type="submit">Open host screen</button><p class="err" id="err" role="alert"></p>
-      <p class="muted" style="font-size:14px">Players don't need this. They use the main link.</p></form>`;
-    $('#gate').onsubmit = async e => {
-      e.preventDefault();
-      try { await api.claimHost($('#pin').value.trim()); boot(); }
-      catch { $('#err').textContent = 'That PIN is not right. Try again.'; }
-    };
-  })();
+  const demoBanner = () => api.demo ? `<div class="banner">Demo mode — this only works in tabs on this computer.</div>` : '';
+  boot();
 
   function boot() {
     root.innerHTML = `<div class="host">${demoBanner()}<header class="bar"><img src="logo-white.png" alt="BongoHive" class="logo">
-      <nav class="tabs"><button type="button" data-tab="run" aria-pressed="true">Run quiz</button><button type="button" data-tab="edit" aria-pressed="false">Questions <span id="qcount"></span></button></nav>
-      <div class="bar-r"><span id="conn"></span><button type="button" class="sm" id="fs">Full screen</button></div></header>
-      <main class="stage" id="run"></main><main class="editor" id="edit" hidden></main></div>`;
-    $('.tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); };
-    $('#fs').onclick = () => { if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {}); };
+      <button type="button" class="sm" id="backBtn">← Games</button>
+      ${mode === 'run' ? `<span class="pill">Room <b style="letter-spacing:2px">${esc(opts.code || '')}</b></span>` : `<b style="font-family:Ubuntu,sans-serif;font-size:18px">Edit questions <span class="muted" id="qcount"></span></b>`}
+      <div class="bar-r"><span id="conn"></span>${mode === 'run' ? '<span id="thmSlot"></span><button type="button" class="sm" id="fs">Full screen</button>' : '<span id="edActs"></span>'}</div></header>
+      <main class="stage" id="run" ${mode === 'run' ? '' : 'hidden'}></main><main class="editor" id="edit" ${mode === 'edit' ? '' : 'hidden'}></main></div>`;
+    $('#fs')?.addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen?.(); else document.documentElement.requestFullscreen?.().catch(() => {}); });
+    $('#backBtn').onclick = async e => {
+      if (saveTimer) { clearTimeout(saveTimer); await save(); }
+      if (mode === 'run' && game?.phase && !['lobby', 'done', 'final'].includes(game.phase) && e.currentTarget.dataset.armed !== '1') return twoTap(e.currentTarget, 'Tap again to leave', () => opts.onBack?.());
+      opts.onBack?.();
+    };
     api.onConnection(ok => { const c = $('#conn'); if (c) { c.className = ok ? '' : 'pill off'; c.textContent = ok ? '' : 'Offline — reconnecting…'; } });
-    api.on('quiz', v => { quiz = v || {}; document.title = title() + ' · Host'; if ((!game || !game.phase || game.phase === 'lobby') && pushedTitle !== title()) { pushedTitle = title(); api.update('game', { title: title() }).catch(() => {}); } $('#qcount').textContent = mainQs().length ? `(${mainQs().length})` : ''; if (tab === 'edit' && !draft) renderEdit(); if (tab === 'run') renderRun(); });
-    api.on('game', v => { game = v; watchAnswers(); renderRun(); });
+    api.on('quiz', v => { quiz = v || {}; document.title = title() + ' · BH Fun'; if (mode === 'run' && (!game || !game.phase || game.phase === 'lobby') && pushedTitle !== title()) { pushedTitle = title(); api.update('game', { title: title(), description: String(quiz.description || '') }).catch(() => {}); } const qcEl = $('#qcount'); if (qcEl) qcEl.textContent = mainQs().length ? `(${mainQs().length})` : ''; if (tab === 'edit' && !draft) renderEdit(); if (tab === 'run') renderRun(); });
+    api.on('game', v => {
+      game = v;
+      if (mode === 'run') { const th = game?.theme === 'light' ? 'light' : 'dark'; if (th !== shownTheme) { shownTheme = th; applyGame(th, opts.themeEl || document.body); const sl = $('#thmSlot'); if (sl) { sl.innerHTML = themeBtn(th); sl.firstChild.onclick = () => { const n = th === 'light' ? 'dark' : 'light'; if (!opts.preview) setScreenPref(n); api.update('game', { theme: n }); }; } renderedFor = ''; } }
+      watchAnswers(); renderRun();
+    });
+    if (mode === 'edit') api.on('meta', m => editActs(m || {}));
     api.on('players', v => { players = v || {}; renderRun(); });
     api.on('scores', v => { scores = v || {}; if (['done', 'tie', 'final'].includes(game?.phase)) { renderedFor = ''; renderRun(); } });
     setInterval(tick, 200);
@@ -139,16 +139,15 @@ export function start(api, root) {
     const views = { question: questionView, reveal: revealView, done: doneView, drumroll: drumView, tie: tieView, final: finalView };
     $('#run').innerHTML = (views[phase] || doneView)();
     bindRun(); drawAvatars(); tick();
-    if (phase === 'final' && confettiFor !== game.startedAt + '') { confettiFor = game.startedAt + ''; confetti({ count: 320 }); }
+    if (phase === 'final' && confettiFor !== game.startedAt + '' && !opts.preview) { confettiFor = game.startedAt + ''; confetti({ count: 320 }); }
   }
   function renderLobby() {
     const run = $('#run'), list = Object.values(players).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
     const n = list.length, shown = list.slice(-40), more = n - shown.length, all = mainQs(), ok = ready(all), bad = all.length - ok.length;
     if (renderedFor !== 'lobby') {
       renderedFor = 'lobby'; lastChips = '';
-      run.innerHTML = `<section class="lobby"><div><h1 class="big ${title().length > 16 ? 'longt' : ''}" id="ltitle">Join the<br><em>${esc(title())}</em></h1>
-        <p class="lead">Open this link on your phone, type your name, and you're in.</p>
-        <div class="join"><div id="qrslot"></div><div class="join-t"><span class="muted">Or go to</span><b class="url" id="url"></b><span class="muted">No sign-in needed</span></div></div></div>
+      run.innerHTML = `<section class="lobby2"><div class="jl"><div><h1 class="jtitle" id="ltitle">Join <em>${esc(title())}</em></h1><p class="lead2" id="ldesc">${esc(String(quiz.description || '').trim() || 'Type your name on your phone and you\'re in.')}</p></div>
+        <div class="jrow"><div id="qrslot"></div><div class="join-t"><span class="scan"><svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M7 12h10"/></svg>Scan with your phone camera</span><span class="muted">No camera? Go to</span><b class="url" id="url"></b>${opts.code ? `<span class="muted">and enter the code</span><b class="rcode">${esc(opts.code)}</b>` : ''}</div></div></div>
         <div class="panel players"><div class="ph"><span>Players in</span><b class="count" id="pc">0</b></div><div class="chips" id="chips"></div>
         <div class="pf"><span class="muted" id="qinfo"></span><button type="button" class="gold xl" id="startBtn" data-primary>Start quiz</button></div></div></section>
         <div class="foot"><button type="button" class="sm" id="clearBtn">Clear players</button><span class="muted" style="font-size:14px">Tip: press the right arrow or space bar to move on</span></div>`;
@@ -157,13 +156,13 @@ export function start(api, root) {
       $('#clearBtn').onclick = e => twoTap(e.currentTarget, 'Tap again to remove everyone', () => api.update('', { players: null, scores: null, answers: null }));
     }
     const url = playerUrl();
-    $('#url').textContent = api.demo ? 'Demo: open this page in a second tab' : url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    $('#url').textContent = api.demo ? 'Demo: open the join page in a second tab' : (opts.joinLabel || url.replace(/^https?:\/\//, '').replace(/\/$/, ''));
     drawQR(url);
     $('#pc').textContent = n;
-    const lt = $('#ltitle em'); if (lt && lt.textContent !== title()) { lt.textContent = title(); $('#ltitle').classList.toggle('longt', title().length > 16); }
+    const lt = $('#ltitle em'); if (lt && lt.textContent !== title()) lt.textContent = title();
     const chips = shown.map(p => `<span class="chip">${esc(p.name)}</span>`).join('') + (more > 0 ? `<span class="chip more">+ ${more} more</span>` : '') + (n ? '' : '<span class="muted">Names appear here as people join</span>');
     if (chips !== lastChips) { lastChips = chips; $('#chips').innerHTML = chips; }
-    $('#qinfo').textContent = !all.length ? 'Add questions in the Questions tab first' : bad ? `${plural(bad, 'question')} not finished yet — check the Questions tab` : `${plural(ok.length, 'question')} · ${seconds()} seconds each`;
+    $('#qinfo').textContent = !all.length ? 'This game has no questions yet. Go back and edit it.' : bad ? `${plural(bad, 'question')} not finished yet. Go back and edit the game.` : `${plural(ok.length, 'question')} · ${seconds()} seconds each`;
     $('#qinfo').style.color = bad ? 'var(--bad)' : '';
     $('#startBtn').disabled = !all.length || !!bad || !n;
   }
@@ -183,17 +182,17 @@ export function start(api, root) {
   }
   const prog = (i, total) => `<div class="prog" aria-hidden="true">${Array.from({ length: total }, (_, j) => `<i class="${j < i ? 'done' : j === i ? 'now' : ''}"></i>`).join('')}</div>`;
   const tbNames = () => Object.values(game.tb || {}).map(String);
-  const qtop = right => `<div class="qtop"><img src="mark-white.png" alt="" style="height:38px">${game.kind === 'tb'
+  const qtop = right => `<div class="qtop">${game.kind === 'tb'
     ? `<span class="qn gold-t">Tiebreaker ${game.index + 1}</span><span class="muted" style="flex:1">${esc(tbNames().join(' vs '))}</span>`
     : `<span class="qn">Question ${game.index + 1} <span class="muted">of ${game.total}</span></span>${prog(game.index, game.total)}`}${right}</div>`;
   function questionView() {
     const c = game.current || {}, opts = c.options || [], lead = inLead();
     return `<section style="display:contents">${qtop(`<span class="answered"><b id="ans">${answered}</b> of <span id="tot">${participants().length}</span> people have answered</span>`)}
-      <div class="qrow"><h1 class="qtext">${esc(c.q)}</h1><div class="ring ${lead ? 'lead' : ''}" id="ring"><svg viewBox="0 0 150 150" aria-hidden="true"><circle class="tr" cx="75" cy="75" r="66"></circle><circle class="arc" id="arc" cx="75" cy="75" r="66"></circle></svg><div class="ringn"><b id="secs">${seconds()}</b><span id="secsL">seconds</span></div></div></div>
+      <div class="qrow">${c.image ? `<img class="qimg" src="${esc(c.image)}" alt="">` : ''}<h1 class="qtext">${esc(c.q)}</h1><div class="ring ${lead ? 'lead' : ''}" id="ring"><svg viewBox="0 0 150 150" aria-hidden="true"><circle class="tr" cx="75" cy="75" r="66"></circle><circle class="arc" id="arc" cx="75" cy="75" r="66"></circle></svg><div class="ringn"><b id="secs">${seconds()}</b><span id="secsL">seconds</span></div></div></div>
       ${lead ? `<div class="getready"><b id="cdBig">3</b><span>Get ready…</span></div>`
              : `<div class="opts">${opts.map((o, j) => `<div class="opt"><div class="or">${hex(LETTERS[j])}<span class="ot">${esc(o)}</span></div></div>`).join('')}</div>`}
       <div class="avs" id="avs" aria-label="Who has answered"></div>
-      <div class="qfoot"><span class="muted">${game.kind === 'tb' ? 'Only the tied players answer this one' : `${POINTS} points for a correct answer · +${BONUS} for the fastest`}</span><div class="erow"><button type="button" class="sm" id="stopBtn">Stop quiz</button><button type="button" id="revealBtn" data-primary ${lead ? 'disabled' : ''}>Reveal now</button></div></div></section>`;
+      <div class="qfoot"><span class="muted">${game.kind === 'tb' ? 'Only the tied players answer this one' : `${POINTS} points for each right answer`}</span><div class="erow"><button type="button" class="sm" id="stopBtn">Stop quiz</button><button type="button" id="revealBtn" data-primary ${lead ? 'disabled' : ''}>Reveal now</button></div></div></section>`;
   }
   function revealView() {
     const c = game.current || {}, r = game.reveal || {}, counts = r.counts || [], right = r.answers || [], max = Math.max(1, ...counts);
@@ -202,8 +201,8 @@ export function start(api, root) {
     return `<section style="display:contents">${qtop(`<span class="pill" style="font-size:16px;background:var(--gold);color:#111;font-weight:700">Time's up</span><span class="answered"><b>${r.answered || 0}</b> answered</span>`)}
       <h1 class="qtext" style="font-size:clamp(26px,3vw,48px)">${esc(c.q)}</h1>
       <div class="opts">${(c.options || []).map((o, j) => { const ok = right.includes(j), k = counts[j] || 0; return `<div class="opt ${ok ? 'right' : 'wrong'}"><div class="or">${hex(LETTERS[j], ok ? 'inv' : 'dim')}<span class="ot">${esc(o)}</span><span class="oc">${ok ? '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5 9.5 18 20 6"/></svg>' : ''}${k}</span></div><div class="obar"><i style="width:${(k / max * 100).toFixed(0)}%"></i></div></div>`; }).join('')}</div>
-      <div class="panel fast"><div class="ft"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#F2B705" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
-        ${r.fastestName ? `<span>Fastest correct: <b style="font-family:Ubuntu,sans-serif">${esc(r.fastestName)}</b> <span class="muted">in ${(r.fastestMs / 1000).toFixed(1)} seconds</span> <b class="gold-t">+${BONUS}</b></span>` : '<span class="muted">Nobody got this one right.</span>'}</div>
+      <div class="panel fast"><div class="ft"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--goldT)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5 9.5 18 20 6"/></svg>
+        ${r.right ? `<span><b style="font-family:Ubuntu,sans-serif">${plural(r.right, 'person')}</b> got it right <b class="gold-t">+${POINTS} each</b></span>` : '<span class="muted">Nobody got this one right.</span>'}</div>
         <div class="erow"><button type="button" class="sm" id="stopBtn">Stop quiz</button><button type="button" class="gold xl" id="nextBtn" data-primary>${label}</button></div></div></section>`;
   }
   function doneView() {
@@ -244,8 +243,8 @@ export function start(api, root) {
     on('#revealBtn', doReveal); on('#nextBtn', next); on('#drumBtn', startDrum); on('#tbBtn', startTiebreak);
     on('#jointBtn', () => api.update('game', { phase: 'final', startedAt: TS }));
     on('#confBtn', () => confetti({ count: 260 }));
-    on('#stopBtn', e => twoTap(e.currentTarget, 'Tap again to stop', () => api.set('game', { phase: 'lobby', title: title() })));
-    on('#newBtn', e => twoTap(e.currentTarget, 'Tap again — scores will be cleared', () => api.update('', { game: { phase: 'lobby', title: title() }, answers: null, scores: null })));
+    on('#stopBtn', e => twoTap(e.currentTarget, 'Tap again to stop', () => api.set('game', { phase: 'lobby', title: title(), description: String(quiz.description || ''), theme: game?.theme || 'dark' })));
+    on('#newBtn', e => twoTap(e.currentTarget, 'Tap again — scores will be cleared', () => api.update('', { game: { phase: 'lobby', title: title(), description: String(quiz.description || ''), theme: game?.theme || 'dark' }, answers: null, scores: null })));
   }
   function twoTap(btn, msg, fn) {
     if (armed === btn) { armed = null; fn(); return; }
@@ -269,8 +268,8 @@ export function start(api, root) {
   }
   function questionPayload(kind, i, extra = {}) {
     const q = (kind === 'tb' ? tbQs() : mainQs())[i];
-    return { phase: 'question', kind, index: i, key: (kind === 'tb' ? 'tb' : '') + i, total: ready(mainQs()).length, current: { q: q.q, options: q.options },
-      startedAt: TS, leadMs: LEAD_MS, durationMs: LEAD_MS + seconds() * 1000, reveal: null, tbUsed: game?.tbUsed || 0, title: title(), ...extra };
+    return { phase: 'question', kind, index: i, key: (kind === 'tb' ? 'tb' : '') + i, total: ready(mainQs()).length, current: { q: q.q, options: q.options, ...(q.image ? { image: q.image } : {}) },
+      startedAt: TS, leadMs: LEAD_MS, durationMs: LEAD_MS + seconds() * 1000, reveal: null, tbUsed: game?.tbUsed || 0, title: title(), theme: game?.theme || 'dark', ...extra };
   }
   async function startQuiz() {
     const ok = ready(mainQs()); if (!ok.length || ok.length !== mainQs().length) return;
@@ -291,20 +290,19 @@ export function start(api, root) {
       const ans = (await api.get('answers/' + key)) || {}, prev = (await api.get('scores')) || {};
       const who = new Set(participants()), limit = endAt() + 2000, open = openAt();
       const counts = (game.current?.options || []).map(() => 0);
-      let fastest = null, n = 0;
+      let right = 0, n = 0;
       for (const [uid, a] of Object.entries(ans)) {
         if (!a || typeof a.choice !== 'number' || (game.kind === 'tb' && !who.has(uid))) continue;
         n++; if (a.choice < counts.length) counts[a.choice]++;
-        if (isRight(q, a.choice) && a.at <= limit) { const ms = Math.max(0, a.at - open); if (!fastest || ms < fastest.ms) fastest = { uid, ms }; }
+        if (isRight(q, a.choice) && a.at <= limit) right++;
       }
       const up = {};
       for (const uid of who) {
-        const a = ans[uid], p = prev[uid] || {}, ok = !!a && isRight(q, a.choice) && a.at <= limit, isF = fastest?.uid === uid;
-        up['scores/' + uid] = { name: String(players[uid]?.name || p.name || 'Player'), score: (+p.score || 0) + (ok ? POINTS : 0) + (isF ? BONUS : 0), correct: (+p.correct || 0) + (ok ? 1 : 0), fastest: (+p.fastest || 0) + (isF ? 1 : 0) };
+        const a = ans[uid], p = prev[uid] || {}, ok = !!a && isRight(q, a.choice) && a.at <= limit;
+        up['scores/' + uid] = { name: String(players[uid]?.name || p.name || 'Player'), score: (+p.score || 0) + (ok ? POINTS : 0), correct: (+p.correct || 0) + (ok ? 1 : 0) };
       }
-      const fname = fastest ? String(players[fastest.uid]?.name || prev[fastest.uid]?.name || 'Someone') : null;
       up['game/phase'] = 'reveal';
-      up['game/reveal'] = { key, answers: q.answers, counts, answered: n, fastestUid: fastest?.uid || null, fastestName: fname, fastestMs: fastest ? fastest.ms : null };
+      up['game/reveal'] = { key, answers: q.answers, counts, answered: n, right };
       await api.update('', up);
     } catch (e) { console.error(e); lastKey = null; }
     finally { revealing = false; }
@@ -343,18 +341,36 @@ export function start(api, root) {
     await api.set('game', questionPayload('tb', i, { tb: t.names, tbUsed: i + 1, tie: t }));
   }
 
+  /* ---------- editor top bar: status, Preview, Publish or Run ---------- */
+  const EYE = 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6', SEND = 'M4 12l16-8-6 16-2.5-6.5z';
+  async function editActs(m) {
+    const el = $('#edActs'); if (!el) return;
+    const pub = (m.status || 'published') === 'published', played = pub && await opts.played?.();
+    el.innerHTML = `<span class="st ${pub ? (played ? 'played' : 'pub') : 'draft'}">${pub ? (played ? 'Played' : 'Published') : 'Draft'}</span>
+      <button type="button" class="sm" id="hlpB" title="How BH Fun works" aria-label="How BH Fun works">?</button>
+      <button type="button" class="sm" id="prvB">${svg(EYE, 16)} Preview</button>
+      ${pub ? `<button type="button" class="gold sm" id="runB">${played ? 'Rerun' : 'Run'}</button>` : `<button type="button" class="gold sm" id="pubB">${svg(SEND, 16, '#111')} Publish</button>`}`;
+    const go = async fn => { if (saveTimer) { clearTimeout(saveTimer); await save(); } fn?.(); };
+    $('#hlpB').onclick = () => opts.onHelp?.();
+    $('#prvB').onclick = () => go(opts.onPreview);
+    $('#pubB')?.addEventListener('click', () => go(opts.onPublish));
+    $('#runB')?.addEventListener('click', () => go(opts.onRun));
+  }
+
   /* ---------- question editor ---------- */
-  const toDraft = q => ({ q: q.q, options: q.options.length >= 2 ? [...q.options] : [...q.options, '', ''].slice(0, Math.max(2, q.options.length)), answers: [...q.answers] });
+  const toDraft = q => ({ q: q.q, image: q.image || '', options: q.options.length >= 2 ? [...q.options] : [...q.options, '', ''].slice(0, Math.max(2, q.options.length)), answers: [...q.answers] });
   const blank = () => ({ q: '', options: ['', '', ''], answers: [] });
   function renderEdit() {
-    if (!draft) draft = { questions: mainQs().map(toDraft), tiebreakers: tbQs().map(toDraft), seconds: seconds(), title: title() };
+    if (!draft) draft = { questions: mainQs().map(toDraft), tiebreakers: tbQs().map(toDraft), seconds: seconds(), title: title(), description: String(quiz.description || '') };
     const sec = (key, heading, max, hint, add) => `<section class="esec"><div class="erow" style="justify-content:space-between"><h3>${heading} <span class="muted">(${draft[key].length})</span></h3></div>
       ${hint ? `<p class="hint">${hint}</p>` : ''}<div class="cards">${draft[key].map((q, i) => card(key, q, i)).join('')}</div>
       <div class="erow"><button type="button" class="gold" data-act="addQ" data-list="${key}" ${draft[key].length >= max ? 'disabled' : ''}>${add}</button>
       ${draft[key].length ? '' : `<button type="button" data-act="sample" data-list="${key}">Load sample ${key === 'tiebreakers' ? 'tiebreaker' : 'questions'}</button>`}</div></section>`;
     $('#edit').innerHTML = `<div class="erow" style="justify-content:space-between"><h2>Questions</h2><span class="status" id="saveMsg"></span></div>
       <div class="panel erow" style="padding:16px 18px"><label style="font-weight:500" for="titleIn">Quiz title</label><input id="titleIn" value="${esc(draft.title)}" maxlength="60" style="flex:1;min-width:220px" placeholder="${esc(DEFAULT_TITLE)}">
-        <span class="hint" style="flex-basis:100%">Shown on the big screen and on everyone's phone.</span></div>
+        <span class="hint" style="flex-basis:100%">Shown on the big screen and on everyone's phone.</span>
+        <label style="font-weight:500" for="descIn">Description</label><input id="descIn" value="${esc(draft.description)}" maxlength="140" style="flex:1;min-width:220px" placeholder="e.g. Questions about our year. Fastest right answers win.">
+        <span class="hint" style="flex-basis:100%">Shown on phones when people join.</span></div>
       <div class="panel erow" style="padding:16px 18px"><label class="erow" style="font-weight:500" for="secsIn">Seconds per question</label><input id="secsIn" type="number" min="10" max="120" value="${draft.seconds}" style="width:96px">
         <span class="hint">Every question starts with a 3-second "get ready", then players get this long to answer.</span></div>
       ${sec('questions', 'Quiz questions', MAX_Q, 'Tick <b>Correct</b> on the right answer. You can tick more than one if several answers count.', '+ Add question')}
@@ -371,6 +387,7 @@ export function start(api, root) {
       <div class="qch"><b>${list === 'tiebreakers' ? 'Tiebreaker' : 'Question'} ${i + 1}</b><div class="erow">
         <button type="button" class="sm" data-act="up" ${i ? '' : 'disabled'} aria-label="Move up">Move up</button><button type="button" class="sm" data-act="down" ${i < n - 1 ? '' : 'disabled'} aria-label="Move down">Move down</button><button type="button" class="sm danger" data-act="del">Delete</button></div></div>
       <input class="qin" data-f="q" value="${esc(q.q)}" placeholder="Type the question" aria-label="Question">
+      <div class="qpic">${q.image ? `<img src="${esc(q.image)}" alt="Picture for question ${i + 1}"><button type="button" class="sm danger" data-act="rmPic">Remove picture</button>` : `<label class="sm picbtn"><input type="file" accept="image/*" data-f="pic" hidden>+ Add a picture</label><span class="hint">Optional. Shows on the big screen above the options.</span>`}</div>
       <div class="olist">${q.options.map((o, j) => `<div class="orow ${q.answers.includes(j) ? 'ok' : ''}">${hex(LETTERS[j])}
         <input data-f="o" data-j="${j}" value="${esc(o)}" placeholder="Option ${LETTERS[j]}" aria-label="Option ${LETTERS[j]}">
         <label class="ctog"><input type="checkbox" data-f="c" data-j="${j}" ${q.answers.includes(j) ? 'checked' : ''}>Correct</label>
@@ -383,12 +400,12 @@ export function start(api, root) {
   const compact = list => list.map(q => {
     const options = [], map = {};
     q.options.forEach((o, j) => { if (String(o).trim()) { map[j] = options.length; options.push(String(o).trim()); } });
-    return { q: String(q.q).trim(), options, answers: q.answers.map(j => map[j]).filter(j => j != null) };
+    return { q: String(q.q).trim(), options, answers: q.answers.map(j => map[j]).filter(j => j != null), ...(q.image ? { image: q.image } : {}) };
   }).filter(q => q.q || q.options.length);
   async function save() {
     saveTimer = null; if (!draft) return;
     try {
-      await api.set('quiz', { title: String(draft.title || '').trim().slice(0, 60), questions: compact(draft.questions), tiebreakers: compact(draft.tiebreakers), seconds: Math.min(120, Math.max(10, +draft.seconds || 30)), updatedAt: TS });
+      await api.set('quiz', { title: String(draft.title || '').trim().slice(0, 60), description: String(draft.description || '').trim().slice(0, 140), questions: compact(draft.questions), tiebreakers: compact(draft.tiebreakers), seconds: Math.min(120, Math.max(10, +draft.seconds || 30)), updatedAt: TS });
       saveState = 'saved';
     } catch { saveState = 'error'; }
     showSave();
@@ -405,13 +422,21 @@ export function start(api, root) {
       const t = e.target;
       if (t.id === 'secsIn') { draft.seconds = +t.value; changed(); return; }
       if (t.id === 'titleIn') { draft.title = t.value; changed(); return; }
+      if (t.id === 'descIn') { draft.description = t.value; changed(); return; }
       const c = t.closest('.qcard'); if (!c || !t.dataset.f || t.dataset.f === 'c') return;
       const q = draft[c.dataset.list][+c.dataset.i];
       if (t.dataset.f === 'q') q.q = t.value; else q.options[+t.dataset.j] = t.value;
       refreshCard(c); changed();
     };
-    ed.onchange = e => {
-      const t = e.target; if (t.dataset.f !== 'c') return;
+    ed.onchange = async e => {
+      const t = e.target;
+      if (t.dataset.f === 'pic') {
+        const c = t.closest('.qcard'), q = draft[c.dataset.list][+c.dataset.i], f = t.files?.[0]; if (!f) return;
+        try { q.image = await shrinkImage(f); changed(); renderEdit(); }
+        catch { const m = c.querySelector('.qerr'); if (m) m.textContent = "Couldn't use that picture. Try a JPG or PNG photo."; }
+        return;
+      }
+      if (t.dataset.f !== 'c') return;
       const c = t.closest('.qcard'), q = draft[c.dataset.list][+c.dataset.i], j = +t.dataset.j;
       q.answers = t.checked ? [...new Set([...q.answers, j])].sort() : q.answers.filter(x => x !== j);
       refreshCard(c); changed();
@@ -424,6 +449,7 @@ export function start(api, root) {
       else if (act === 'up' && i > 0) [arr[i - 1], arr[i]] = [arr[i], arr[i - 1]];
       else if (act === 'down' && i < arr.length - 1) [arr[i + 1], arr[i]] = [arr[i], arr[i + 1]];
       else if (act === 'addOpt') { if (arr[i].options.length < 4) arr[i].options.push(''); focus = `.qcard[data-list="${list}"][data-i="${i}"] input[data-j="${arr[i].options.length - 1}"][data-f="o"]`; }
+      else if (act === 'rmPic') { delete arr[i].image; }
       else if (act === 'rmOpt') { const j = +b.dataset.j, q = arr[i]; q.options.splice(j, 1); q.answers = q.answers.filter(x => x !== j).map(x => (x > j ? x - 1 : x)); }
       else if (act === 'addQ') { if (arr.length >= (list === 'tiebreakers' ? MAX_TB : MAX_Q)) return; arr.push(blank()); focus = `.qcard[data-list="${list}"][data-i="${arr.length - 1}"] .qin`; }
       else if (act === 'sample') { importInto(list, list === 'tiebreakers' ? SAMPLE_TB : SAMPLE); return; }
